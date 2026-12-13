@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auditor de Nomenclatura WME
 // @namespace    AuditorNomenclaturaWME
-// @version      1.0.0
+// @version      1.0.1
 // @description  Audita nomes completos e endereços alternativos de segmentos no padrão de abreviaturas brasileiro.
 // @author       Clenildo
 // @homepageURL  https://github.com/clenildo96/wme-scripts/tree/main/WME%20Auditor%20de%20Nomenclatura
