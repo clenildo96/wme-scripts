@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auditor de Nomenclatura WME
 // @namespace    AuditorNomenclaturaWME
-// @version      1.0.2
+// @version      1.0.3
 // @description  Audita nomes completos e endereços alternativos de segmentos no padrão de abreviaturas brasileiro.
 // @author       Clenildo
 // @homepageURL  https://github.com/clenildo96/wme-scripts/tree/main/WME%20Auditor%20de%20Nomenclatura
@@ -97,27 +97,133 @@
         .toLocaleLowerCase('pt-BR')
         .trim();
 
-    function sugerirNome(nome) {
-        if (!nome) return null;
+    // Analisa cada ocorrência separadamente. A classificação é uma heurística
+    // conservadora e explicável; nunca bloqueia a decisão do editor.
+    const TIPOS_LOGRADOURO_INICIAIS = new Set([
+        'rua', 'avenida', 'alameda', 'rodovia', 'estrada', 'travessa',
+        'beco', 'via', 'praça', 'praia', 'viaduto', 'largo'
+    ]);
+    const TITULOS_E_CARGOS = new Set([
+        'professor', 'engenheiro', 'doutor', 'desembargador', 'governador',
+        'presidente', 'vereador', 'marechal', 'ministro', 'coronel',
+        'deputado', 'general', 'padre', 'senhor', 'senhora', 'dona'
+    ]);
+    const SOBRENOMES_COMUNS = new Set([
+        'silva', 'santos', 'souza', 'sousa', 'oliveira', 'pereira', 'costa',
+        'rodrigues', 'almeida', 'nascimento', 'lima', 'araujo', 'araújo',
+        'fernandes', 'carvalho', 'gomes', 'martins', 'rocha', 'ribeiro'
+    ]);
 
-        let resultado = String(nome).trim();
-        let alterou = false;
+    function analisarContextoPalavra(nomeCompleto, palavra, indice, tokens) {
+        const palavraNorm = normalizar(palavra);
+        const anterior = tokens[indice - 1]?.norm || '';
+        const seguinte = tokens[indice + 1]?.norm || '';
+        const duasAntes = tokens[indice - 2]?.norm || '';
+        const inicio = indice === 0;
 
-        // Examina o nome inteiro, não apenas o primeiro termo.
-        // As regras mais longas vêm primeiro para evitar colisões (ex.: senhora/senhor).
-        const regrasOrdenadas = [...REGRAS].sort((a, b) => b[0].length - a[0].length);
-        for (const [porExtenso, abreviatura] of regrasOrdenadas) {
-            const regex = new RegExp('(^|[\\s,./-])(' + escaparRegex(porExtenso) + ')(?=$|[\\s,./-])', 'gi');
-            const novo = resultado.replace(regex, (trecho, separador) => {
-                alterou = true;
-                return separador + abreviatura;
-            });
-            resultado = novo;
+        // Protege padrões conhecidos de sobrenome/denominação, como "Silva Jardim".
+        if (palavraNorm === 'jardim' && (SOBRENOMES_COMUNS.has(anterior) ||
+            (indice === tokens.length - 1 && SOBRENOMES_COMUNS.has(duasAntes)))) {
+            return {
+                classificacao: 'PRESERVAR',
+                motivo: 'A palavra aparece junto a um sobrenome ou padrão de denominação própria; preserve para evitar alterar o nome.'
+            };
         }
 
-        return alterou && normalizar(resultado) !== normalizar(nome)
-            ? resultado
-            : null;
+        if (inicio && TIPOS_LOGRADOURO_INICIAIS.has(palavraNorm)) {
+            return {
+                classificacao: 'ALTA CONFIANÇA',
+                motivo: 'A palavra está na posição inicial e é utilizada como tipo de logradouro.'
+            };
+        }
+
+        if (inicio && ['jardim', 'parque', 'vila', 'conjunto', 'loteamento', 'balneario', 'chacara', 'fazenda', 'granja'].includes(palavraNorm) &&
+            ['de', 'da', 'do', 'das', 'dos'].includes(seguinte)) {
+            return {
+                classificacao: 'ALTA CONFIANÇA',
+                motivo: 'A palavra inicia uma expressão descritiva de localidade, seguida de um conectivo.'
+            };
+        }
+
+        if (TITULOS_E_CARGOS.has(palavraNorm)) {
+            return {
+                classificacao: 'REVISAR',
+                motivo: 'Pode ser um título/cargo que antecede o nome de uma pessoa, mas também pode integrar uma denominação própria.'
+            };
+        }
+
+        if (palavraNorm === 'jardim' || palavraNorm === 'vila' || palavraNorm === 'parque') {
+            return {
+                classificacao: 'REVISAR',
+                motivo: 'A palavra pode designar um tipo de localidade ou fazer parte de um nome próprio; o contexto não é conclusivo.'
+            };
+        }
+
+        if (['direita', 'esquerda'].includes(palavraNorm)) {
+            return {
+                classificacao: 'REVISAR',
+                motivo: 'A palavra pode indicar uma referência direcional, mas também pode integrar o nome oficial.'
+            };
+        }
+
+        return {
+            classificacao: 'REVISAR',
+            motivo: 'A palavra possui regra de abreviação, mas o contexto não fornece evidência suficiente para confirmar seu uso como termo descritivo.'
+        };
+    }
+
+    function analisarNome(nome) {
+        if (!nome) return { sugestao: null, analises: [] };
+        const texto = String(nome).trim();
+        const tokens = [];
+        const tokenRegex = /[^\s,./-]+/g;
+        let tokenMatch;
+        while ((tokenMatch = tokenRegex.exec(texto)) !== null) {
+            tokens.push({ texto: tokenMatch[0], norm: normalizar(tokenMatch[0]), inicio: tokenMatch.index, fim: tokenRegex.lastIndex });
+        }
+
+        const regrasOrdenadas = [...REGRAS].sort((a, b) => b[0].length - a[0].length);
+        const analises = [];
+        const substituicoes = [];
+        for (const token of tokens) {
+            const regra = regrasOrdenadas.find(([termo]) => normalizar(termo) === token.norm);
+            if (!regra) continue;
+            const indice = tokens.indexOf(token);
+            const contexto = analisarContextoPalavra(texto, token.texto, indice, tokens);
+            analises.push({
+                palavra: token.texto,
+                abreviatura: regra[1],
+                classificacao: contexto.classificacao,
+                motivo: contexto.motivo,
+                posicao: indice + 1,
+                inicio: token.inicio,
+                fim: token.fim
+            });
+            // A sugestão é mantida para todas as ocorrências: a classificação orienta,
+            // mas não bloqueia o botão de aplicação nem a aplicação em lote.
+            substituicoes.push({ inicio: token.inicio, fim: token.fim, valor: regra[1] });
+        }
+
+        let sugestao = texto;
+        for (const item of substituicoes.reverse()) {
+            sugestao = sugestao.slice(0, item.inicio) + item.valor + sugestao.slice(item.fim);
+        }
+        if (!substituicoes.length || normalizar(sugestao) === normalizar(nome)) sugestao = null;
+        return { sugestao, analises };
+    }
+
+    function sugerirNome(nome) {
+        return analisarNome(nome).sugestao;
+    }
+
+    function htmlAnalises(analises) {
+        if (!analises || !analises.length) return '';
+        const estilos = {
+            'ALTA CONFIANÇA': 'background:#e7f5ec;color:#176b39;border:1px solid #a9d8b8',
+            'REVISAR': 'background:#fff4d6;color:#805900;border:1px solid #ead08a',
+            'PRESERVAR': 'background:#fdeaea;color:#9b2525;border:1px solid #e8b0b0'
+        };
+        return analises.map(a => `<div style="display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:11px"><span style="padding:2px 6px;border-radius:9px;font-weight:700;${estilos[a.classificacao] || ''}">${escaparHTML(a.classificacao)}</span><span><b>${escaparHTML(a.palavra)}</b> → ${escaparHTML(a.abreviatura)}: ${escaparHTML(a.motivo)}</span></div>`).join('');
     }
 
     function escaparRegex(valor) {
@@ -317,7 +423,7 @@
             const rua = sdk.DataModel.Streets.getById({ streetId: segmento.primaryStreetId });
             if (rua && rua.name) nomes.push({
                 tipo: 'Principal', nome: rua.name, streetId: rua.id,
-                cityId: rua.cityId, sugestao: sugerirNome(rua.name), aplicado: false
+                cityId: rua.cityId, sugestao: sugerirNome(rua.name), analises: analisarNome(rua.name).analises, aplicado: false
             });
         }
 
@@ -325,7 +431,7 @@
             const rua = sdk.DataModel.Streets.getById({ streetId });
             if (rua && rua.name) nomes.push({
                 tipo: 'Alternativo', nome: rua.name, streetId: rua.id,
-                cityId: rua.cityId, sugestao: sugerirNome(rua.name), aplicado: false
+                cityId: rua.cityId, sugestao: sugerirNome(rua.name), analises: analisarNome(rua.name).analises, aplicado: false
             });
         }
         return nomes;
@@ -367,7 +473,7 @@
             totalSegmentosAnalisados.add(id);
 
             const nomes = obterNomesDoSegmento(segmento);
-            const nomesComProblema = nomes.map(item => ({ ...item, sugestao: sugerirNome(item.nome) }))
+            const nomesComProblema = nomes.map(item => { const analise = analisarNome(item.nome); return { ...item, sugestao: analise.sugestao, analises: analise.analises }; })
                 .filter(item => item.sugestao);
             if (!nomesComProblema.length) continue;
 
@@ -554,6 +660,7 @@
                     </div>
                     <div style="margin-top:4px;${n.aplicado ? 'text-decoration:line-through;color:var(--text-secondary,#777)' : ''}">${escaparHTML(n.nome)}</div>
                     <div style="color:#168a50;margin-top:3px;font-weight:600">Sugestão: ${escaparHTML(n.sugestao)}</div>
+                    ${htmlAnalises(n.analises)}
                     <button class="btn ${n.aplicado || !diagnostico.podeAplicar ? '' : 'btn-primary'} anwme-aplicar" data-indice="${indice}" ${n.aplicado ? 'disabled' : ''} style="margin-top:7px">${n.aplicado ? 'Aplicado' : 'Aplicar sugestão'}</button>
                 </div>`).join('');
             card.innerHTML = `
@@ -580,7 +687,7 @@
         el('aplicar-todos').innerHTML = pendentes && aplicaveis ? `
             <div style="border:1px solid var(--border-color,#ccc);border-radius:8px;padding:11px;background:var(--surface-secondary,rgba(127,127,127,.07))">
                 <div style="font-weight:700;margin-bottom:4px">Aplicação em lote</div>
-                <div style="font-size:12px;color:var(--text-secondary,#777);margin-bottom:9px">${aplicaveis} sugestão(ões) pendente(s). As alterações serão feitas somente nos dados locais; nada será salvo ou enviado automaticamente.</div>
+                <div style="font-size:12px;color:var(--text-secondary,#777);margin-bottom:9px">${aplicaveis} sugestão(ões) pendente(s). O lote inclui itens classificados como REVISAR e PRESERVAR. Confira as classificações; as alterações serão somente locais e nada será salvo automaticamente.</div>
                 <button id="anwme-aplicar-todos-btn" class="btn btn-primary" style="width:100%">Aplicar todas as sugestões</button>
             </div>` : `
             <div style="padding:10px;border-radius:7px;background:rgba(127,127,127,.08);color:var(--text-secondary,#777);font-size:12px;text-align:center">${pendentes ? 'Não há sugestões pendentes.' : 'Todas as sugestões foram aplicadas localmente.'}</div>`;
@@ -696,7 +803,7 @@
         el('detalhe').innerHTML = `
             <div style="border:1px solid var(--border-color,#ccc);border-radius:6px;padding:10px">
                 <div style="font-weight:700;margin-bottom:7px">Segmento ${item.id}</div>
-                ${item.nomes.map(n => `<div style="margin-bottom:8px"><div style="font-size:11px;color:var(--text-secondary,#777)">NOME ${escaparHTML(n.tipo.toUpperCase())}</div><div>${escaparHTML(n.nome)}</div><div style="color:#168a50;font-weight:700">Sugestão: ${escaparHTML(n.sugestao)}</div></div>`).join('')}
+                ${item.nomes.map(n => `<div style="margin-bottom:8px"><div style="font-size:11px;color:var(--text-secondary,#777)">NOME ${escaparHTML(n.tipo.toUpperCase())}</div><div>${escaparHTML(n.nome)}</div><div style="color:#168a50;font-weight:700">Sugestão: ${escaparHTML(n.sugestao)}</div>${htmlAnalises(n.analises)}</div>`).join('')}
                 <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:8px">
                     As alterações aplicadas permanecem apenas no WME. Revise e salve manualmente quando desejar.
                 </div>
