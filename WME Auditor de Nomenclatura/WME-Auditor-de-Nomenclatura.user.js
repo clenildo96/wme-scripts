@@ -1,0 +1,718 @@
+// ==UserScript==
+// @name         Auditor de Nomenclatura WME
+// @namespace    AuditorNomenclaturaWME
+// @version      1.0.0
+// @description  Audita nomes completos e endereços alternativos de segmentos no padrão de abreviaturas brasileiro.
+// @author       Clenildo
+// @homepageURL  https://github.com/clenildo96/wme-scripts/tree/main/WME%20Auditor%20de%20Nomenclatura
+// @supportURL   https://www.waze.com/discuss/t/abreviaturas/389383
+// @icon         https://raw.githubusercontent.com/clenildo96/wme-scripts/main/WME%20Auditor%20de%20Nomenclatura/icon.png
+// @updateURL    https://raw.githubusercontent.com/clenildo96/wme-scripts/main/WME%20Auditor%20de%20Nomenclatura/WME-Auditor-de-Nomenclatura.user.js
+// @downloadURL  https://raw.githubusercontent.com/clenildo96/wme-scripts/main/WME%20Auditor%20de%20Nomenclatura/WME-Auditor-de-Nomenclatura.user.js
+// @match        https://www.waze.com/*/editor*
+// @grant        none
+// @run-at       document-start
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const SCRIPT_ID = 'auditor-nomenclatura-wme';
+    const SCRIPT_NAME = 'Auditor de Nomenclatura WME';
+    const LAYER_NAME = 'auditor-nomenclatura-segmentos';
+    const SELECTED_LAYER_NAME = 'auditor-nomenclatura-segmento-selecionado';
+    const PREFIX = '[Auditor Nomenclatura]';
+    const ZOOM_VARREDURA = 17;
+    const ZOOM_OCORRENCIA = 19;
+
+    const REGRAS = [
+        ['desembargador', 'Des.'],
+        ['engenheiro', 'Eng.'],
+        ['governador', 'Gov.'],
+        ['presidente', 'Pres.'],
+        ['professor', 'Prof.'],
+        ['vereador', 'Ver.'],
+        ['marechal', 'Mal.'],
+        ['ministro', 'Min.'],
+        ['coronel', 'Cel.'],
+        ['deputado', 'Dep.'],
+        ['general', 'Gen.'],
+        ['agrícola', 'Agr.'],
+        ['balneário', 'Bal.'],
+        ['chácara', 'Ch.'],
+        ['conjunto', 'Cj.'],
+        ['fazenda', 'Faz.'],
+        ['galeria', 'Gal.'],
+        ['granja', 'Gja.'],
+        ['loteamento', 'Lot.'],
+        ['marginal', 'Marg.'],
+        ['parque', 'Prq.'],
+        ['quadra', 'Q.'],
+        ['senhora', 'Sra.'],
+        ['senhor', 'Sr.'],
+        ['divisão', 'Di.'],
+        ['direita', 'Dir.'],
+        ['esquerda', 'Esq.'],
+        ['doutor', 'Dr.'],
+        ['dona', 'Da.'],
+        ['jardim', 'Jd.'],
+        ['júnior', 'Jr.'],
+        ['largo', 'Lg.'],
+        ['padre', 'Pe.'],
+        ['praça', 'Pç.'],
+        ['praia', 'Pr.'],
+        ['setor', 'St.'],
+        ['viaduto', 'Vd.'],
+        ['alameda', 'Al.'],
+        ['avenida', 'Av.'],
+        ['rodovia', 'Rod.'],
+        ['estrada', 'Est.'],
+        ['travessa', 'Tv.'],
+        ['beco', 'B.'],
+        ['rua', 'R.'],
+        ['via', 'V.'],
+        ['vila', 'Vl.']
+    ];
+
+    let sdk = null;
+    let tabPane = null;
+    let painel = null;
+    let ocorrencias = new Map();
+    let segmentoSelecionadoId = null;
+    let varrendo = false;
+    let pararSolicitado = false;
+    let bboxInicial = null;
+    let pontosVarredura = [];
+    let indicePonto = 0;
+    let totalSegmentosAnalisados = new Set();
+    let temporizadorFallback = null;
+    let aguardandoCarregamento = false;
+    let centroOriginal = null;
+    let zoomOriginal = null;
+    let bboxVarredura = null;
+
+    const normalizar = texto => String(texto || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase('pt-BR')
+        .trim();
+
+    function sugerirNome(nome) {
+        if (!nome) return null;
+
+        let resultado = String(nome).trim();
+        let alterou = false;
+
+        // Examina o nome inteiro, não apenas o primeiro termo.
+        // As regras mais longas vêm primeiro para evitar colisões (ex.: senhora/senhor).
+        const regrasOrdenadas = [...REGRAS].sort((a, b) => b[0].length - a[0].length);
+        for (const [porExtenso, abreviatura] of regrasOrdenadas) {
+            const regex = new RegExp('(^|[\\s,./-])(' + escaparRegex(porExtenso) + ')(?=$|[\\s,./-])', 'gi');
+            const novo = resultado.replace(regex, (trecho, separador) => {
+                alterou = true;
+                return separador + abreviatura;
+            });
+            resultado = novo;
+        }
+
+        return alterou && normalizar(resultado) !== normalizar(nome)
+            ? resultado
+            : null;
+    }
+
+    function escaparRegex(valor) {
+        return valor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function log(...args) {
+        console.log(PREFIX, ...args);
+    }
+
+    function iniciarSDK() {
+        if (!window.SDK_INITIALIZED) {
+            setTimeout(iniciarSDK, 400);
+            return;
+        }
+
+        window.SDK_INITIALIZED.then(() => {
+            try {
+                if (typeof window.getWmeSdk !== 'function') {
+                    throw new Error('getWmeSdk não está disponível.');
+                }
+
+                sdk = window.getWmeSdk({
+                    scriptId: SCRIPT_ID,
+                    scriptName: SCRIPT_NAME
+                });
+
+                iniciar();
+            } catch (erro) {
+                console.error(PREFIX, 'Falha ao inicializar SDK:', erro);
+            }
+        }).catch(erro => console.error(PREFIX, erro));
+    }
+
+    async function iniciar() {
+        const registro = await sdk.Sidebar.registerScriptTab();
+        registro.tabLabel.textContent = 'Aa';
+        registro.tabLabel.title = SCRIPT_NAME;
+        tabPane = registro.tabPane;
+
+        criarInterface();
+        criarCamada();
+        criarCamadaSelecao();
+        configurarEventos();
+
+        log('Inicializado. Selecione "Iniciar varredura" para analisar a área do viewport inicial no zoom 17.');
+    }
+
+    function criarCamada() {
+        sdk.Map.addLayer({
+            layerName: LAYER_NAME,
+            zIndexing: true,
+            styleRules: [{
+                style: {
+                    stroke: true,
+                    strokeColor: '#ff1744',
+                    strokeWidth: 7,
+                    strokeOpacity: 0.95,
+                    fill: false,
+                    // A camada é apenas visual: os cliques atravessam o destaque
+                    // e chegam ao mapa do WME para selecionar o segmento.
+                    pointerEvents: 'none'
+                }
+            }]
+        });
+    }
+
+    function criarCamadaSelecao() {
+        sdk.Map.addLayer({
+            layerName: SELECTED_LAYER_NAME,
+            zIndexing: true,
+            styleRules: [{
+                style: {
+                    stroke: true,
+                    strokeColor: '#ffeb3b',
+                    strokeWidth: 14,
+                    strokeOpacity: 1,
+                    fill: false,
+                    pointerEvents: 'none'
+                }
+            }]
+        });
+    }
+
+    function destacarSegmentoSelecionado(item) {
+        segmentoSelecionadoId = item ? String(item.id) : null;
+        sdk.Map.removeAllFeaturesFromLayer({ layerName: SELECTED_LAYER_NAME });
+
+        if (item && item.geometry) {
+            sdk.Map.addFeaturesToLayer({
+                layerName: SELECTED_LAYER_NAME,
+                features: [{
+                    type: 'Feature',
+                    id: String(item.id),
+                    geometry: item.geometry,
+                    properties: { segmentoSelecionado: true }
+                }]
+            });
+        }
+
+        atualizarCartaoSelecionado();
+    }
+
+    function atualizarCartaoSelecionado() {
+        const cards = el('lista').querySelectorAll('[data-segmento-id]');
+        cards.forEach(card => {
+            const selecionado = card.dataset.segmentoId === segmentoSelecionadoId;
+            card.style.border = selecionado
+                ? '2px solid #e0a800'
+                : '1px solid var(--border-color,#ccc)';
+            card.style.borderLeft = selecionado
+                ? '6px solid #ffb300'
+                : '4px solid #ff1744';
+            card.style.background = selecionado
+                ? 'rgba(255,193,7,.16)'
+                : 'var(--surface-primary,transparent)';
+            const indicador = card.querySelector('.anwme-selecionado');
+            if (indicador) indicador.style.display = selecionado ? 'inline-flex' : 'none';
+        });
+    }
+
+    function configurarEventos() {
+        sdk.Events.on({
+            eventName: 'wme-map-data-loaded',
+            eventHandler: () => {
+                if (!varrendo || !aguardandoCarregamento) return;
+                concluirEtapaCarregamento();
+            }
+        });
+
+    }
+
+    function criarInterface() {
+        tabPane.innerHTML = `
+            <div id="anwme" style="padding:12px;font:13px Arial,sans-serif;color:var(--text-primary,#222)">
+                <div style="font-size:17px;font-weight:700;margin-bottom:8px">Auditor de Nomenclatura</div>
+                <div style="color:var(--text-secondary,#666);margin-bottom:12px;line-height:1.4">
+                    Analisa a área visível inicialmente, realizando a varredura no zoom 17. Os destaques não bloqueiam a seleção dos segmentos no WME.
+                    As sugestões podem ser aplicadas individualmente ou em lote. Aplicar apenas altera os dados locais do WME; você decide quando salvar.
+                </div>
+
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+                    <button id="anwme-iniciar" class="btn btn-primary">Iniciar varredura</button>
+                    <button id="anwme-parar" class="btn" disabled>Parar</button>
+                    <button id="anwme-limpar" class="btn">Limpar</button>
+                </div>
+
+                <div style="border:1px solid var(--border-color,#ccc);border-radius:6px;padding:10px;margin-bottom:12px">
+                    <div id="anwme-status" style="font-weight:600">Pronto para iniciar.</div>
+                    <div style="height:7px;background:var(--surface-tertiary,#ddd);border-radius:5px;margin:8px 0;overflow:hidden">
+                        <div id="anwme-progresso" style="height:100%;width:0%;background:#168a50"></div>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;gap:8px">
+                        <span>Etapas: <b id="anwme-etapas">0/0</b></span>
+                        <span>Segmentos: <b id="anwme-total">0</b></span>
+                    </div>
+                    <div style="margin-top:5px">Ocorrências: <b id="anwme-achados" style="color:#e53935">0</b></div>
+                </div>
+
+                <div style="font-weight:700;margin-bottom:6px">Ocorrências encontradas</div>
+                <div id="anwme-lista" style="display:flex;flex-direction:column;gap:7px">
+                    <div style="color:var(--text-secondary,#777)">Nenhuma ocorrência encontrada.</div>
+                </div>
+                <div id="anwme-aplicar-todos" style="margin-top:12px"></div>
+                <div id="anwme-detalhe" style="margin-top:10px"></div>
+                <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:14px;line-height:1.4">
+                    As regras iniciais seguem a tabela de abreviaturas da Wazeopedia Brasil.
+                    Aplicar altera somente os dados locais do WME. O script nunca aciona Salvar; revise as alterações e salve manualmente quando desejar.
+                </div>
+            </div>
+        `;
+
+        document.getElementById('anwme-iniciar').addEventListener('click', iniciarVarredura);
+        document.getElementById('anwme-parar').addEventListener('click', pararVarredura);
+        document.getElementById('anwme-limpar').addEventListener('click', limparResultados);
+    }
+
+    function el(id) {
+        return document.getElementById('anwme-' + id);
+    }
+
+    function atualizarPainel() {
+        el('etapas').textContent = `${Math.min(indicePonto, pontosVarredura.length)}/${pontosVarredura.length}`;
+        el('total').textContent = totalSegmentosAnalisados.size;
+        el('achados').textContent = ocorrencias.size;
+        const percentual = pontosVarredura.length
+            ? Math.round((Math.min(indicePonto, pontosVarredura.length) / pontosVarredura.length) * 100)
+            : 0;
+        el('progresso').style.width = percentual + '%';
+    }
+
+    function obterNomesDoSegmento(segmento) {
+        const nomes = [];
+        if (!segmento) return nomes;
+
+        if (segmento.primaryStreetId != null) {
+            const rua = sdk.DataModel.Streets.getById({ streetId: segmento.primaryStreetId });
+            if (rua && rua.name) nomes.push({
+                tipo: 'Principal', nome: rua.name, streetId: rua.id,
+                cityId: rua.cityId, sugestao: sugerirNome(rua.name), aplicado: false
+            });
+        }
+
+        for (const streetId of (segmento.alternateStreetIds || [])) {
+            const rua = sdk.DataModel.Streets.getById({ streetId });
+            if (rua && rua.name) nomes.push({
+                tipo: 'Alternativo', nome: rua.name, streetId: rua.id,
+                cityId: rua.cityId, sugestao: sugerirNome(rua.name), aplicado: false
+            });
+        }
+        return nomes;
+    }
+
+    function dentroDoBbox(geometria, bbox) {
+        if (!geometria || !Array.isArray(geometria.coordinates)) return false;
+
+        // Verifica interseção dos envelopes, não apenas vértices dentro da área.
+        // Assim também inclui segmentos longos que cruzam o viewport.
+        const coords = geometria.type === 'LineString'
+            ? geometria.coordinates.filter(ponto => Array.isArray(ponto) && ponto.length >= 2 && Number.isFinite(ponto[0]) && Number.isFinite(ponto[1]))
+            : [];
+        if (!coords.length) return false;
+
+        const longitudes = coords.map(ponto => ponto[0]);
+        const latitudes = coords.map(ponto => ponto[1]);
+        const minLon = Math.min(...longitudes);
+        const maxLon = Math.max(...longitudes);
+        const minLat = Math.min(...latitudes);
+        const maxLat = Math.max(...latitudes);
+
+        return maxLon >= bbox[0] && minLon <= bbox[2] &&
+               maxLat >= bbox[1] && minLat <= bbox[3];
+    }
+
+    function analisarSegmentosCarregados() {
+        let segmentos = [];
+        try {
+            segmentos = sdk.DataModel.Segments.getAll();
+        } catch (erro) {
+            log('Erro consultando segmentos:', erro);
+            return;
+        }
+
+        for (const segmento of segmentos) {
+            if (!segmento || !segmento.geometry || !dentroDoBbox(segmento.geometry, bboxVarredura)) continue;
+            const id = String(segmento.id);
+            totalSegmentosAnalisados.add(id);
+
+            const nomes = obterNomesDoSegmento(segmento);
+            const nomesComProblema = nomes.map(item => ({ ...item, sugestao: sugerirNome(item.nome) }))
+                .filter(item => item.sugestao);
+            if (!nomesComProblema.length) continue;
+
+            // Uma ocorrência por segmento, contendo TODOS os nomes que precisam de revisão.
+            const existente = ocorrencias.get(id);
+            const nomesMap = new Map((existente?.nomes || []).map(item => [String(item.streetId), item]));
+            for (const item of nomesComProblema) nomesMap.set(String(item.streetId), item);
+
+            ocorrencias.set(id, {
+                id: segmento.id,
+                nomes: [...nomesMap.values()],
+                geometry: segmento.geometry
+            });
+        }
+
+        atualizarLista();
+        atualizarPainel();
+    }
+
+    function criarPontosVarredura(bboxArea, bboxViewport17) {
+        const [esquerda, sul, direita, norte] = bboxArea;
+        const larguraTela = Math.max(0.0001, bboxViewport17[2] - bboxViewport17[0]);
+        const alturaTela = Math.max(0.0001, bboxViewport17[3] - bboxViewport17[1]);
+        const passoLon = larguraTela * 0.70;
+        const passoLat = alturaTela * 0.70;
+        const pontos = [];
+        const inicioLon = (esquerda + direita) / 2;
+        const inicioLat = (sul + norte) / 2;
+        pontos.push({ lon: inicioLon, lat: inicioLat });
+
+        // Grade com 30% de sobreposição entre telas para evitar lacunas.
+        const cols = Math.max(1, Math.ceil((direita - esquerda) / passoLon) + 1);
+        const rows = Math.max(1, Math.ceil((norte - sul) / passoLat) + 1);
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                const lon = esquerda + (c + 0.5) * passoLon;
+                const lat = sul + (r + 0.5) * passoLat;
+                if (lon <= direita + larguraTela / 2 && lat <= norte + alturaTela / 2) {
+                    pontos.push({ lon, lat });
+                }
+            }
+        }
+        const vistos = new Set();
+        return pontos.filter(p => { const k = p.lon.toFixed(7) + ',' + p.lat.toFixed(7); if (vistos.has(k)) return false; vistos.add(k); return true; });
+    }
+
+    async function iniciarVarredura() {
+        if (varrendo) return;
+
+        try {
+            bboxVarredura = sdk.Map.getMapExtent();
+            if (!Array.isArray(bboxVarredura) || bboxVarredura.length !== 4) {
+                throw new Error('Não foi possível obter a extensão atual do mapa.');
+            }
+
+            centroOriginal = sdk.Map.getMapCenter();
+            zoomOriginal = sdk.Map.getZoomLevel();
+            bboxInicial = [...bboxVarredura];
+
+            ocorrencias.clear();
+            totalSegmentosAnalisados.clear();
+            sdk.Map.removeAllFeaturesFromLayer({ layerName: LAYER_NAME });
+            destacarSegmentoSelecionado(null);
+
+            varrendo = true;
+            pararSolicitado = false;
+            indicePonto = 0;
+            pontosVarredura = [];
+            el('iniciar').disabled = true;
+            el('parar').disabled = false;
+            el('status').textContent = 'Ajustando mapa para zoom 17...';
+            el('detalhe').innerHTML = '';
+
+            sdk.Map.setZoomLevel({ zoomLevel: ZOOM_VARREDURA });
+            setTimeout(() => {
+                if (!varrendo) return;
+                const viewport17 = sdk.Map.getMapExtent();
+                pontosVarredura = criarPontosVarredura(bboxVarredura, viewport17);
+                // Reposiciona no centro da área originalmente selecionada.
+                sdk.Map.setMapCenter({ lonLat: centroOriginal, zoomLevel: ZOOM_VARREDURA });
+                setTimeout(() => {
+                    if (!varrendo) return;
+                    analisarSegmentosCarregados();
+                    irParaProximaEtapa();
+                }, 900);
+            }, 900);
+        } catch (erro) {
+            el('status').textContent = 'Erro: ' + erro.message;
+            varrendo = false;
+            el('iniciar').disabled = false;
+            el('parar').disabled = true;
+        }
+    }
+
+    function irParaProximaEtapa() {
+        if (!varrendo) return;
+        if (pararSolicitado || indicePonto >= pontosVarredura.length) {
+            finalizarVarredura();
+            return;
+        }
+
+        const ponto = pontosVarredura[indicePonto];
+        el('status').textContent = `Varrendo no zoom 17: área ${indicePonto + 1} de ${pontosVarredura.length}...`;
+        aguardandoCarregamento = true;
+        sdk.Map.setMapCenter({ lonLat: ponto, zoomLevel: ZOOM_VARREDURA });
+        clearTimeout(temporizadorFallback);
+        temporizadorFallback = setTimeout(concluirEtapaCarregamento, 1800);
+    }
+
+    function concluirEtapaCarregamento() {
+        if (!varrendo || !aguardandoCarregamento) return;
+        aguardandoCarregamento = false;
+        clearTimeout(temporizadorFallback);
+        analisarSegmentosCarregados();
+        indicePonto++;
+        atualizarPainel();
+        setTimeout(irParaProximaEtapa, 350);
+    }
+
+    function finalizarVarredura() {
+        varrendo = false;
+        aguardandoCarregamento = false;
+        clearTimeout(temporizadorFallback);
+        el('iniciar').disabled = false;
+        el('parar').disabled = true;
+        el('status').textContent = pararSolicitado ? 'Varredura interrompida.' : 'Varredura concluída.';
+
+        if (centroOriginal) {
+            sdk.Map.setMapCenter({ lonLat: centroOriginal, zoomLevel: zoomOriginal });
+        }
+        atualizarPainel();
+        log('Varredura finalizada:', totalSegmentosAnalisados.size, 'segmentos;', ocorrencias.size, 'ocorrências.');
+    }
+
+    function pararVarredura() {
+        if (!varrendo) return;
+        pararSolicitado = true;
+        el('status').textContent = 'Parando após a etapa atual...';
+    }
+
+    function limparResultados() {
+        if (varrendo) {
+            pararSolicitado = true;
+            pararVarredura();
+        }
+
+        ocorrencias.clear();
+        totalSegmentosAnalisados.clear();
+        sdk.Map.removeAllFeaturesFromLayer({ layerName: LAYER_NAME });
+        destacarSegmentoSelecionado(null);
+        atualizarLista();
+        atualizarPainel();
+        el('detalhe').innerHTML = '';
+        el('status').textContent = 'Resultados limpos.';
+    }
+
+    function atualizarLista() {
+        const lista = el('lista');
+        const pendentes = [...ocorrencias.values()].reduce((total, item) =>
+            total + item.nomes.filter(n => !n.aplicado).length, 0);
+        const aplicaveis = pendentes;
+
+        if (!ocorrencias.size) {
+            lista.innerHTML = '<div style="color:var(--text-secondary,#777)">Nenhuma ocorrência encontrada.</div>';
+            el('aplicar-todos').innerHTML = '';
+            return;
+        }
+
+        lista.innerHTML = '';
+        for (const item of ocorrencias.values()) {
+            const card = document.createElement('div');
+            card.dataset.segmentoId = String(item.id);
+            card.style.cssText = 'border:1px solid var(--border-color,#ccc);border-left:4px solid #ff1744;border-radius:7px;padding:10px;background:var(--surface-primary,transparent);transition:background .15s,border .15s';
+            const diagnostico = {
+                texto: 'ALTERAÇÃO LOCAL',
+                motivo: 'A sugestão será aplicada aos dados locais do WME. O script não salva nem envia alterações.'
+            };
+            const corDiagnostico = '#168a50';
+            const linhas = item.nomes.map((n, indice) => `
+                <div style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border-color,#ddd)">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                        <small style="color:var(--text-secondary,#777);font-weight:600">${escaparHTML(n.tipo.toUpperCase())}</small>
+                        ${n.aplicado ? '<span style="color:#168a50;font-size:11px;font-weight:700">✓ APLICADO</span>' : '<span style="color:#b26a00;font-size:11px">PENDENTE</span>'}
+                    </div>
+                    <div style="margin-top:4px;${n.aplicado ? 'text-decoration:line-through;color:var(--text-secondary,#777)' : ''}">${escaparHTML(n.nome)}</div>
+                    <div style="color:#168a50;margin-top:3px;font-weight:600">Sugestão: ${escaparHTML(n.sugestao)}</div>
+                    <button class="btn ${n.aplicado || !diagnostico.podeAplicar ? '' : 'btn-primary'} anwme-aplicar" data-indice="${indice}" ${n.aplicado ? 'disabled' : ''} style="margin-top:7px">${n.aplicado ? 'Aplicado' : 'Aplicar sugestão'}</button>
+                </div>`).join('');
+            card.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                    <strong>Segmento ${item.id}</strong>
+                    <span class="anwme-selecionado" style="display:none;align-items:center;background:#ffb300;color:#302400;border-radius:10px;padding:3px 7px;font-size:10px;font-weight:800;white-space:nowrap">● SELECIONADO</span>
+                    <span style="font-size:11px;color:var(--text-secondary,#777)">${item.nomes.filter(n => n.aplicado).length}/${item.nomes.length} aplicado(s)</span>
+                </div>
+                <div title="${escaparHTML(diagnostico.motivo)}" style="margin-top:5px;font-size:10px;color:${corDiagnostico};opacity:.9">● ${escaparHTML(diagnostico.texto)} — ${escaparHTML(diagnostico.motivo)}</div>
+                ${linhas}
+                <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:9px">Clique no cabeçalho/área livre para navegar até o segmento.</div>
+            `;
+            card.addEventListener('click', () => localizarOcorrencia(item));
+            card.querySelectorAll('.anwme-aplicar').forEach(botao => {
+                botao.addEventListener('click', async evento => {
+                    evento.stopPropagation();
+                    const indice = Number(botao.dataset.indice);
+                    await aplicarSugestao(item, item.nomes[indice]);
+                });
+            });
+            lista.appendChild(card);
+        }
+
+        el('aplicar-todos').innerHTML = pendentes && aplicaveis ? `
+            <div style="border:1px solid var(--border-color,#ccc);border-radius:8px;padding:11px;background:var(--surface-secondary,rgba(127,127,127,.07))">
+                <div style="font-weight:700;margin-bottom:4px">Aplicação em lote</div>
+                <div style="font-size:12px;color:var(--text-secondary,#777);margin-bottom:9px">${aplicaveis} sugestão(ões) pendente(s). As alterações serão feitas somente nos dados locais; nada será salvo ou enviado automaticamente.</div>
+                <button id="anwme-aplicar-todos-btn" class="btn btn-primary" style="width:100%">Aplicar todas as sugestões</button>
+            </div>` : `
+            <div style="padding:10px;border-radius:7px;background:rgba(127,127,127,.08);color:var(--text-secondary,#777);font-size:12px;text-align:center">${pendentes ? 'Não há sugestões pendentes.' : 'Todas as sugestões foram aplicadas localmente.'}</div>`;
+        const aplicarTodos = document.getElementById('anwme-aplicar-todos-btn');
+        if (aplicarTodos) aplicarTodos.addEventListener('click', async evento => {
+            evento.stopPropagation();
+            aplicarTodos.disabled = true;
+            aplicarTodos.textContent = 'Aplicando...';
+            for (const ocorrencia of ocorrencias.values()) {
+                for (const nome of ocorrencia.nomes) {
+                    if (!nome.aplicado) await aplicarSugestao(ocorrencia, nome, true);
+                }
+            }
+            atualizarLista();
+        });
+
+        adicionarDestaquesNaCamada();
+        atualizarCartaoSelecionado();
+    }
+
+    async function aplicarSugestao(item, nome, silencioso = false) {
+        if (!nome || nome.aplicado) return;
+        try {
+            if (nome.cityId == null) {
+                throw new Error('A rua não possui cidade vinculada. Por segurança, a sugestão não foi aplicada.');
+            }
+
+            // Reutiliza uma rua com o mesmo nome/cidade ou cria uma nova. A rua original
+            // não é renomeada, pois pode estar compartilhada por outros segmentos.
+            let novaRua = sdk.DataModel.Streets.getStreet({
+                cityId: nome.cityId,
+                streetName: nome.sugestao
+            });
+            if (!novaRua) {
+                novaRua = sdk.DataModel.Streets.addStreet({
+                    cityId: nome.cityId,
+                    streetName: nome.sugestao
+                });
+            }
+            if (!novaRua || novaRua.id == null) throw new Error('Não foi possível criar/localizar a rua com o nome sugerido.');
+
+            const segmentoAtual = sdk.DataModel.Segments.getById({ segmentId: Number(item.id) });
+            if (!segmentoAtual) throw new Error('Segmento não está mais carregado no WME.');
+
+            let primaryStreetId = segmentoAtual.primaryStreetId;
+            let alternateStreetIds = [...(segmentoAtual.alternateStreetIds || [])];
+            if (nome.tipo === 'Principal') {
+                if (primaryStreetId !== nome.streetId) throw new Error('O nome principal do segmento mudou desde a auditoria. Atualize a varredura antes de aplicar.');
+                primaryStreetId = novaRua.id;
+            } else {
+                const indice = alternateStreetIds.indexOf(nome.streetId);
+                if (indice < 0) throw new Error('O nome alternativo não está mais vinculado ao segmento.');
+                alternateStreetIds[indice] = novaRua.id;
+            }
+
+            const addressData = { alternateStreetIds };
+            if (primaryStreetId != null) addressData.primaryStreetId = primaryStreetId;
+            sdk.DataModel.Segments.updateAddress({
+                segmentId: Number(item.id),
+                addressData
+            });
+
+            nome.aplicado = true;
+            nome.nomeAnterior = nome.nome;
+            nome.nome = nome.sugestao;
+            nome.streetId = novaRua.id;
+            nome.cityId = novaRua.cityId;
+            nome.sugestao = nome.nome;
+            if (!silencioso) {
+                el('status').textContent = `Sugestão aplicada ao segmento ${item.id}. Ainda não foi salva.`;
+                atualizarLista();
+                mostrarDetalhe(item);
+            }
+            return true;
+        } catch (erro) {
+            log('Falha ao aplicar sugestão:', item.id, nome.nome, erro);
+            if (!silencioso) alert('Não foi possível aplicar a sugestão.\n\n' + (erro?.message || erro));
+            return false;
+        }
+    }
+
+    function adicionarDestaquesNaCamada() {
+        const features = [];
+        for (const item of ocorrencias.values()) {
+            features.push({
+                type: 'Feature',
+                id: item.id,
+                geometry: item.geometry,
+                properties: {
+                    segmentoId: item.id,
+                    nomesAuditados: item.nomes.map(n => n.nome).join(' | ')
+                }
+            });
+        }
+
+        sdk.Map.removeAllFeaturesFromLayer({ layerName: LAYER_NAME });
+        if (features.length) {
+            sdk.Map.addFeaturesToLayer({
+                layerName: LAYER_NAME,
+                features
+            });
+        }
+    }
+
+    function localizarOcorrencia(item) {
+        destacarSegmentoSelecionado(item);
+        sdk.Map.centerMapOnGeometry({ geometry: item.geometry });
+        sdk.Map.setZoomLevel({ zoomLevel: ZOOM_OCORRENCIA });
+        mostrarDetalhe(item);
+    }
+
+    function mostrarDetalhe(item) {
+        el('detalhe').innerHTML = `
+            <div style="border:1px solid var(--border-color,#ccc);border-radius:6px;padding:10px">
+                <div style="font-weight:700;margin-bottom:7px">Segmento ${item.id}</div>
+                ${item.nomes.map(n => `<div style="margin-bottom:8px"><div style="font-size:11px;color:var(--text-secondary,#777)">NOME ${escaparHTML(n.tipo.toUpperCase())}</div><div>${escaparHTML(n.nome)}</div><div style="color:#168a50;font-weight:700">Sugestão: ${escaparHTML(n.sugestao)}</div></div>`).join('')}
+                <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:8px">
+                    As alterações aplicadas permanecem apenas no WME. Revise e salve manualmente quando desejar.
+                </div>
+            </div>
+        `;
+    }
+
+    function escaparHTML(valor) {
+        return String(valor).replace(/[&<>"']/g, caractere => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        }[caractere]));
+    }
+
+    iniciarSDK();
+})();
