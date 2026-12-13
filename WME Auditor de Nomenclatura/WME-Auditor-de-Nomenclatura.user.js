@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auditor de Nomenclatura WME
 // @namespace    AuditorNomenclaturaWME
-// @version      1.0.1
+// @version      1.0.2
 // @description  Audita nomes completos e endereços alternativos de segmentos no padrão de abreviaturas brasileiro.
 // @author       Clenildo
 // @homepageURL  https://github.com/clenildo96/wme-scripts/tree/main/WME%20Auditor%20de%20Nomenclatura
@@ -173,9 +173,9 @@
             styleRules: [{
                 style: {
                     stroke: true,
-                    strokeColor: '#ff1744',
-                    strokeWidth: 7,
-                    strokeOpacity: 0.95,
+                    strokeColor: '#FF00FF',
+                    strokeWidth: 12,
+                    strokeOpacity: 0.5,
                     fill: false,
                     // A camada é apenas visual: os cliques atravessam o destaque
                     // e chegam ao mapa do WME para selecionar o segmento.
@@ -192,9 +192,9 @@
             styleRules: [{
                 style: {
                     stroke: true,
-                    strokeColor: '#ffeb3b',
-                    strokeWidth: 14,
-                    strokeOpacity: 1,
+                    strokeColor: '#FFFF00',
+                    strokeWidth: 18,
+                    strokeOpacity: 0.5,
                     fill: false,
                     pointerEvents: 'none'
                 }
