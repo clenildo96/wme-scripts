@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auditor de Nomenclatura WME
 // @namespace    AuditorNomenclaturaWME
-// @version      1.0.4
+// @version      1.0.5
 // @description  Audita nomes completos e endereços alternativos de segmentos no padrão de abreviaturas brasileiro.
 // @author       Clenildo
 // @homepageURL  https://github.com/clenildo96/wme-scripts/tree/main/WME%20Auditor%20de%20Nomenclatura
@@ -443,7 +443,7 @@ ${falhas} não puderam ser aplicadas. Consulte o console para detalhes.`);
                 <div style="font-size:17px;font-weight:700;margin-bottom:8px">Auditor de Nomenclatura</div>
                 <div style="color:var(--text-secondary,#666);margin-bottom:12px;line-height:1.4">
                     Analisa a área visível inicialmente, realizando a varredura no zoom 17. Os destaques não bloqueiam a seleção dos segmentos no WME.
-                    O auditor apresenta alertas e sugestões para avaliação do editor. A seleção de ocorrências na lista permite uma ação deliberada pelo atalho de teclado; nenhuma alteração é salva automaticamente.
+                    O auditor apresenta alertas e sugestões para avaliação do editor. Nenhuma alteração é salva automaticamente.
                 </div>
 
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
@@ -467,11 +467,6 @@ ${falhas} não puderam ser aplicadas. Consulte o console para detalhes.`);
                 <div style="font-weight:700;margin-bottom:6px">Ocorrências encontradas</div>
                 <div id="anwme-lista" style="display:flex;flex-direction:column;gap:7px">
                     <div style="color:var(--text-secondary,#777)">Nenhuma ocorrência encontrada.</div>
-                </div>
-                <div style="margin:10px 0;padding:9px;border:1px solid var(--border-color,#ccc);border-radius:6px;font-size:11px;color:var(--text-secondary,#666);line-height:1.5">
-                    <b>Seleção:</b> Ctrl + clique para marcar vários segmentos; Ctrl + A com a lista em foco para marcar todos.
-                    <br><b>Atalho:</b> Shift + Alt + A para aplicar as sugestões dos segmentos selecionados. As alterações são somente locais e não são salvas.
-                    <br><span>Selecionados: <b id="anwme-selecionados">0</b></span>
                 </div>
                 <div id="anwme-detalhe" style="margin-top:10px"></div>
                 <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:14px;line-height:1.4">
@@ -757,7 +752,7 @@ ${falhas} não puderam ser aplicadas. Consulte o console para detalhes.`);
                     <span style="font-size:11px;color:var(--text-secondary,#777)">${item.nomes.filter(n => n.aplicado).length}/${item.nomes.length} alterado(s)</span>
                 </div>
                 ${linhas}
-                <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:9px">Clique para selecionar e localizar. Use Ctrl + clique para selecionar vários.</div>
+                <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:9px">Clique para selecionar e localizar.</div>
             `;
             card.addEventListener('click', evento => {
                 card.focus();
