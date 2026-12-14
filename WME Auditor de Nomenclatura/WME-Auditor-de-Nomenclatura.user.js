@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auditor de Nomenclatura WME
 // @namespace    AuditorNomenclaturaWME
-// @version      1.0.3
+// @version      1.0.4
 // @description  Audita nomes completos e endereços alternativos de segmentos no padrão de abreviaturas brasileiro.
 // @author       Clenildo
 // @homepageURL  https://github.com/clenildo96/wme-scripts/tree/main/WME%20Auditor%20de%20Nomenclatura
@@ -79,6 +79,8 @@
     let painel = null;
     let ocorrencias = new Map();
     let segmentoSelecionadoId = null;
+    // Segmentos marcados na lista para aplicação deliberada pelo editor.
+    const segmentosSelecionados = new Set();
     let varrendo = false;
     let pararSolicitado = false;
     let bboxInicial = null;
@@ -330,7 +332,7 @@
     function atualizarCartaoSelecionado() {
         const cards = el('lista').querySelectorAll('[data-segmento-id]');
         cards.forEach(card => {
-            const selecionado = card.dataset.segmentoId === segmentoSelecionadoId;
+            const selecionado = segmentosSelecionados.has(card.dataset.segmentoId);
             card.style.border = selecionado
                 ? '2px solid #e0a800'
                 : '1px solid var(--border-color,#ccc)';
@@ -342,7 +344,86 @@
                 : 'var(--surface-primary,transparent)';
             const indicador = card.querySelector('.anwme-selecionado');
             if (indicador) indicador.style.display = selecionado ? 'inline-flex' : 'none';
+            card.setAttribute('aria-selected', selecionado ? 'true' : 'false');
         });
+        const contador = el('selecionados');
+        if (contador) contador.textContent = String(segmentosSelecionados.size);
+    }
+
+    function selecionarOcorrenciaLista(item, evento) {
+        const id = String(item.id);
+        if (evento && (evento.ctrlKey || evento.metaKey)) {
+            if (segmentosSelecionados.has(id)) segmentosSelecionados.delete(id);
+            else segmentosSelecionados.add(id);
+        } else {
+            segmentosSelecionados.clear();
+            segmentosSelecionados.add(id);
+        }
+        localizarOcorrencia(item);
+        atualizarCartaoSelecionado();
+    }
+
+    function selecionarTodasOcorrencias() {
+        segmentosSelecionados.clear();
+        for (const item of ocorrencias.values()) segmentosSelecionados.add(String(item.id));
+        atualizarCartaoSelecionado();
+        el('status').textContent = `${segmentosSelecionados.size} ocorrência(s) selecionada(s).`;
+    }
+
+    function alvoEditavel(elemento) {
+        return !!elemento.closest('input, textarea, select, [contenteditable="true"]');
+    }
+
+    function configurarAtalhosTeclado() {
+        document.addEventListener('keydown', evento => {
+            const lista = el('lista');
+            const dentroDaLista = lista && (lista.contains(evento.target) || lista.contains(document.activeElement));
+            if ((evento.ctrlKey || evento.metaKey) && evento.key.toLowerCase() === 'a' && dentroDaLista && !alvoEditavel(evento.target)) {
+                evento.preventDefault();
+                selecionarTodasOcorrencias();
+                return;
+            }
+
+            if (evento.shiftKey && evento.altKey && evento.key.toLowerCase() === 'a' && !alvoEditavel(evento.target)) {
+                evento.preventDefault();
+                aplicarOcorrenciasSelecionadas();
+            }
+        });
+    }
+
+    async function aplicarOcorrenciasSelecionadas() {
+        if (!segmentosSelecionados.size) {
+            el('status').textContent = 'Nenhuma ocorrência selecionada.';
+            return;
+        }
+
+        const selecionados = [...segmentosSelecionados]
+            .map(id => ocorrencias.get(String(id)))
+            .filter(Boolean);
+        const totalPendentes = selecionados.reduce((total, item) =>
+            total + item.nomes.filter(nome => !nome.aplicado).length, 0);
+
+        if (!totalPendentes) {
+            el('status').textContent = 'As ocorrências selecionadas já foram aplicadas.';
+            return;
+        }
+
+        let aplicadas = 0;
+        let falhas = 0;
+        for (const item of selecionados) {
+            for (const nome of item.nomes) {
+                if (nome.aplicado) continue;
+                const sucesso = await aplicarSugestao(item, nome, true);
+                if (sucesso) aplicadas++;
+                else falhas++;
+            }
+        }
+
+        atualizarLista();
+        atualizarCartaoSelecionado();
+        el('status').textContent = `${aplicadas} sugestão(ões) aplicada(s) localmente em ${selecionados.length} segmento(s).${falhas ? ` ${falhas} falha(s).` : ''} Nada foi salvo.`;
+        if (falhas) alert(`${aplicadas} sugestão(ões) aplicada(s).
+${falhas} não puderam ser aplicadas. Consulte o console para detalhes.`);
     }
 
     function configurarEventos() {
@@ -362,7 +443,7 @@
                 <div style="font-size:17px;font-weight:700;margin-bottom:8px">Auditor de Nomenclatura</div>
                 <div style="color:var(--text-secondary,#666);margin-bottom:12px;line-height:1.4">
                     Analisa a área visível inicialmente, realizando a varredura no zoom 17. Os destaques não bloqueiam a seleção dos segmentos no WME.
-                    As sugestões podem ser aplicadas individualmente ou em lote. Aplicar apenas altera os dados locais do WME; você decide quando salvar.
+                    O auditor apresenta alertas e sugestões para avaliação do editor. A seleção de ocorrências na lista permite uma ação deliberada pelo atalho de teclado; nenhuma alteração é salva automaticamente.
                 </div>
 
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
@@ -387,7 +468,11 @@
                 <div id="anwme-lista" style="display:flex;flex-direction:column;gap:7px">
                     <div style="color:var(--text-secondary,#777)">Nenhuma ocorrência encontrada.</div>
                 </div>
-                <div id="anwme-aplicar-todos" style="margin-top:12px"></div>
+                <div style="margin:10px 0;padding:9px;border:1px solid var(--border-color,#ccc);border-radius:6px;font-size:11px;color:var(--text-secondary,#666);line-height:1.5">
+                    <b>Seleção:</b> Ctrl + clique para marcar vários segmentos; Ctrl + A com a lista em foco para marcar todos.
+                    <br><b>Atalho:</b> Shift + Alt + A para aplicar as sugestões dos segmentos selecionados. As alterações são somente locais e não são salvas.
+                    <br><span>Selecionados: <b id="anwme-selecionados">0</b></span>
+                </div>
                 <div id="anwme-detalhe" style="margin-top:10px"></div>
                 <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:14px;line-height:1.4">
                     As regras iniciais seguem a tabela de abreviaturas da Wazeopedia Brasil.
@@ -399,6 +484,7 @@
         document.getElementById('anwme-iniciar').addEventListener('click', iniciarVarredura);
         document.getElementById('anwme-parar').addEventListener('click', pararVarredura);
         document.getElementById('anwme-limpar').addEventListener('click', limparResultados);
+        configurarAtalhosTeclado();
     }
 
     function el(id) {
@@ -534,6 +620,7 @@
             bboxInicial = [...bboxVarredura];
 
             ocorrencias.clear();
+            segmentosSelecionados.clear();
             totalSegmentosAnalisados.clear();
             sdk.Map.removeAllFeaturesFromLayer({ layerName: LAYER_NAME });
             destacarSegmentoSelecionado(null);
@@ -621,6 +708,7 @@
         }
 
         ocorrencias.clear();
+        segmentosSelecionados.clear();
         totalSegmentosAnalisados.clear();
         sdk.Map.removeAllFeaturesFromLayer({ layerName: LAYER_NAME });
         destacarSegmentoSelecionado(null);
@@ -632,80 +720,60 @@
 
     function atualizarLista() {
         const lista = el('lista');
-        const pendentes = [...ocorrencias.values()].reduce((total, item) =>
-            total + item.nomes.filter(n => !n.aplicado).length, 0);
-        const aplicaveis = pendentes;
-
         if (!ocorrencias.size) {
             lista.innerHTML = '<div style="color:var(--text-secondary,#777)">Nenhuma ocorrência encontrada.</div>';
-            el('aplicar-todos').innerHTML = '';
+            segmentosSelecionados.clear();
+            atualizarCartaoSelecionado();
             return;
+        }
+
+        // Remove da seleção os segmentos que não estão mais na lista de resultados.
+        for (const id of [...segmentosSelecionados]) {
+            if (!ocorrencias.has(String(id))) segmentosSelecionados.delete(String(id));
         }
 
         lista.innerHTML = '';
         for (const item of ocorrencias.values()) {
             const card = document.createElement('div');
             card.dataset.segmentoId = String(item.id);
-            card.style.cssText = 'border:1px solid var(--border-color,#ccc);border-left:4px solid #ff1744;border-radius:7px;padding:10px;background:var(--surface-primary,transparent);transition:background .15s,border .15s';
-            const diagnostico = {
-                texto: 'ALTERAÇÃO LOCAL',
-                motivo: 'A sugestão será aplicada aos dados locais do WME. O script não salva nem envia alterações.'
-            };
-            const corDiagnostico = '#168a50';
-            const linhas = item.nomes.map((n, indice) => `
+            card.tabIndex = 0;
+            card.setAttribute('role', 'option');
+            card.setAttribute('aria-selected', segmentosSelecionados.has(String(item.id)) ? 'true' : 'false');
+            card.style.cssText = 'border:1px solid var(--border-color,#ccc);border-left:4px solid #ff1744;border-radius:7px;padding:10px;background:var(--surface-primary,transparent);transition:background .15s,border .15s;cursor:pointer;outline-offset:2px';
+            const linhas = item.nomes.map(n => `
                 <div style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border-color,#ddd)">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
                         <small style="color:var(--text-secondary,#777);font-weight:600">${escaparHTML(n.tipo.toUpperCase())}</small>
-                        ${n.aplicado ? '<span style="color:#168a50;font-size:11px;font-weight:700">✓ APLICADO</span>' : '<span style="color:#b26a00;font-size:11px">PENDENTE</span>'}
+                        ${n.aplicado ? '<span style="color:#168a50;font-size:11px;font-weight:700">✓ ALTERADO LOCALMENTE</span>' : '<span style="color:#b26a00;font-size:11px">ALERTA</span>'}
                     </div>
                     <div style="margin-top:4px;${n.aplicado ? 'text-decoration:line-through;color:var(--text-secondary,#777)' : ''}">${escaparHTML(n.nome)}</div>
                     <div style="color:#168a50;margin-top:3px;font-weight:600">Sugestão: ${escaparHTML(n.sugestao)}</div>
                     ${htmlAnalises(n.analises)}
-                    <button class="btn ${n.aplicado || !diagnostico.podeAplicar ? '' : 'btn-primary'} anwme-aplicar" data-indice="${indice}" ${n.aplicado ? 'disabled' : ''} style="margin-top:7px">${n.aplicado ? 'Aplicado' : 'Aplicar sugestão'}</button>
                 </div>`).join('');
             card.innerHTML = `
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
                     <strong>Segmento ${item.id}</strong>
                     <span class="anwme-selecionado" style="display:none;align-items:center;background:#ffb300;color:#302400;border-radius:10px;padding:3px 7px;font-size:10px;font-weight:800;white-space:nowrap">● SELECIONADO</span>
-                    <span style="font-size:11px;color:var(--text-secondary,#777)">${item.nomes.filter(n => n.aplicado).length}/${item.nomes.length} aplicado(s)</span>
+                    <span style="font-size:11px;color:var(--text-secondary,#777)">${item.nomes.filter(n => n.aplicado).length}/${item.nomes.length} alterado(s)</span>
                 </div>
-                <div title="${escaparHTML(diagnostico.motivo)}" style="margin-top:5px;font-size:10px;color:${corDiagnostico};opacity:.9">● ${escaparHTML(diagnostico.texto)} — ${escaparHTML(diagnostico.motivo)}</div>
                 ${linhas}
-                <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:9px">Clique no cabeçalho/área livre para navegar até o segmento.</div>
+                <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:9px">Clique para selecionar e localizar. Use Ctrl + clique para selecionar vários.</div>
             `;
-            card.addEventListener('click', () => localizarOcorrencia(item));
-            card.querySelectorAll('.anwme-aplicar').forEach(botao => {
-                botao.addEventListener('click', async evento => {
-                    evento.stopPropagation();
-                    const indice = Number(botao.dataset.indice);
-                    await aplicarSugestao(item, item.nomes[indice]);
-                });
+            card.addEventListener('click', evento => {
+                card.focus();
+                selecionarOcorrenciaLista(item, evento);
+            });
+            card.addEventListener('keydown', evento => {
+                if (evento.key === ' ' || evento.key === 'Enter') {
+                    evento.preventDefault();
+                    selecionarOcorrenciaLista(item, evento);
+                }
             });
             lista.appendChild(card);
         }
 
-        el('aplicar-todos').innerHTML = pendentes && aplicaveis ? `
-            <div style="border:1px solid var(--border-color,#ccc);border-radius:8px;padding:11px;background:var(--surface-secondary,rgba(127,127,127,.07))">
-                <div style="font-weight:700;margin-bottom:4px">Aplicação em lote</div>
-                <div style="font-size:12px;color:var(--text-secondary,#777);margin-bottom:9px">${aplicaveis} sugestão(ões) pendente(s). O lote inclui itens classificados como REVISAR e PRESERVAR. Confira as classificações; as alterações serão somente locais e nada será salvo automaticamente.</div>
-                <button id="anwme-aplicar-todos-btn" class="btn btn-primary" style="width:100%">Aplicar todas as sugestões</button>
-            </div>` : `
-            <div style="padding:10px;border-radius:7px;background:rgba(127,127,127,.08);color:var(--text-secondary,#777);font-size:12px;text-align:center">${pendentes ? 'Não há sugestões pendentes.' : 'Todas as sugestões foram aplicadas localmente.'}</div>`;
-        const aplicarTodos = document.getElementById('anwme-aplicar-todos-btn');
-        if (aplicarTodos) aplicarTodos.addEventListener('click', async evento => {
-            evento.stopPropagation();
-            aplicarTodos.disabled = true;
-            aplicarTodos.textContent = 'Aplicando...';
-            for (const ocorrencia of ocorrencias.values()) {
-                for (const nome of ocorrencia.nomes) {
-                    if (!nome.aplicado) await aplicarSugestao(ocorrencia, nome, true);
-                }
-            }
-            atualizarLista();
-        });
-
-        adicionarDestaquesNaCamada();
         atualizarCartaoSelecionado();
+        adicionarDestaquesNaCamada();
     }
 
     async function aplicarSugestao(item, nome, silencioso = false) {
@@ -805,7 +873,7 @@
                 <div style="font-weight:700;margin-bottom:7px">Segmento ${item.id}</div>
                 ${item.nomes.map(n => `<div style="margin-bottom:8px"><div style="font-size:11px;color:var(--text-secondary,#777)">NOME ${escaparHTML(n.tipo.toUpperCase())}</div><div>${escaparHTML(n.nome)}</div><div style="color:#168a50;font-weight:700">Sugestão: ${escaparHTML(n.sugestao)}</div>${htmlAnalises(n.analises)}</div>`).join('')}
                 <div style="font-size:11px;color:var(--text-secondary,#777);margin-top:8px">
-                    As alterações aplicadas permanecem apenas no WME. Revise e salve manualmente quando desejar.
+                    O auditor não salva alterações automaticamente. As sugestões são alertas para avaliação do editor.
                 </div>
             </div>
         `;
