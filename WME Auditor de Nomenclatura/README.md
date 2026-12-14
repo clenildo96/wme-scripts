@@ -2,18 +2,18 @@
 
 ![Ícone do WME Auditor de Nomenclatura](icon.png)
 
-Userscript para o **Waze Map Editor (WME)** que verifica os nomes principais e alternativos dos segmentos, identifica termos que podem ser abreviados conforme o padrão brasileiro e apresenta sugestões de correção.
+Userscript para o **Waze Map Editor (WME)** que verifica os nomes principais e alternativos dos segmentos, identifica termos que podem ser abreviados conforme o padrão brasileiro e apresenta alertas e sugestões para avaliação do editor.
 
 ## 📋 O que ele faz
 
 - Analisa os nomes de rua **principais e alternativos** dos segmentos carregados no WME.
 - Faz uma varredura da área do mapa que estava visível quando a análise foi iniciada, percorrendo a região em etapas no zoom 17.
 - Identifica termos escritos por extenso que possuem abreviatura cadastrada no script.
+- Analisa individualmente cada ocorrência candidata e apresenta a classificação **Alta confiança**, **Revisar** ou **Preservar**, com justificativa contextual.
 - Destaca no mapa os segmentos com ocorrências encontradas.
 - Exibe as ocorrências agrupadas por segmento, incluindo todos os nomes que precisam de revisão.
 - Permite navegar até cada ocorrência e destacar o segmento selecionado.
-- Permite aplicar uma sugestão individualmente ou aplicar todas as sugestões pendentes.
-- Preserva a possibilidade de revisar as alterações antes de salvá-las no WME.
+- Mantém a decisão sobre a nomenclatura com o editor: as classificações são orientativas e não substituem a avaliação das regras e do contexto local.
 
 ## 🚀 Instalação
 
@@ -30,11 +30,12 @@ Userscript para o **Waze Map Editor (WME)** que verifica os nomes principais e a
 3. Clique em **Iniciar varredura**.
 4. Aguarde o processamento das áreas. O painel informa o progresso, a quantidade de segmentos analisados e as ocorrências encontradas.
 5. Clique em uma ocorrência para centralizar o mapa no segmento e destacá-lo.
-6. Confira o nome atual e a sugestão apresentada.
-7. Clique em **Aplicar sugestão** para alterar apenas aquele nome, ou use **Aplicar todas as sugestões** para aplicar as pendências encontradas.
-8. Revise as alterações no WME e use o botão **Salvar** do próprio editor somente quando estiver satisfeito.
+6. Confira o nome atual, a sugestão apresentada e a classificação contextual de cada palavra.
+   - **Alta confiança**: há indícios de uso como tipo de logradouro ou termo descritivo.
+   - **Revisar**: o contexto é ambíguo; confira as regras e a nomenclatura local.
+   - **Preservar**: há indícios de nome próprio ou denominação que pode não dever ser abreviada.
 
-Os botões **Parar** e **Limpar** permitem interromper a varredura após a etapa em andamento e limpar os resultados, respectivamente.
+Os controles **Parar** e **Limpar** permitem interromper a varredura após a etapa em andamento e limpar os resultados, respectivamente.
 
 ## 📝 Padrão de abreviaturas
 
@@ -42,15 +43,17 @@ As regras iniciais do auditor foram montadas com base na referência comunitári
 
 **[Waze Discuss — Abreviaturas](https://www.waze.com/discuss/t/abreviaturas/389383)**
 
-A tabela de referência reúne abreviaturas de vias e abreviaturas comuns, seguindo referências como os padrões de endereçamento dos Correios, VOLP e ABNT. O script aplica o conjunto de regras implementado em seu código; portanto, a lista de termos reconhecidos pode não abranger todos os itens da publicação.
+A tabela de referência reúne abreviaturas de vias e abreviaturas comuns, seguindo referências como os padrões de endereçamento dos Correios, VOLP e ABNT. O script utiliza o conjunto de regras implementado em seu código; portanto, a lista de termos reconhecidos pode não abranger todos os itens da publicação.
 
-## ⚠️ Cuidados e comportamento das alterações
+## 🧠 Sobre a análise contextual
 
-- **O script não salva automaticamente.** Aplicar uma sugestão altera os dados locais do WME; a gravação no servidor depende de uma ação manual do editor.
-- O nome original da rua não é renomeado globalmente. O script reutiliza uma rua existente com o nome sugerido na mesma cidade ou cria uma nova, e então atualiza o vínculo do segmento. Isso evita alterar inadvertidamente outros segmentos que compartilhem a rua original.
-- Antes de aplicar uma sugestão, o script verifica se o vínculo do segmento continua compatível com o que foi auditado.
+A classificação é produzida por heurísticas locais e explicáveis, não por inteligência artificial externa nem por consulta a uma base oficial de nomes próprios. Ela é um auxílio à revisão e pode não reconhecer todas as denominações. Na dúvida, o sistema tende a classificar como **Revisar**. A classificação **Preservar** também é um alerta orientativo: cabe ao editor avaliar o nome conforme as regras e o conhecimento da região.
+
+## ⚠️ Cuidados e comportamento
+
+- O script tem finalidade de auditoria: apresenta ocorrências, classificações e sugestões para análise do editor.
+- As sugestões não representam uma determinação automática de que o nome esteja incorreto. Verifique o contexto, a nomenclatura oficial e as regras aplicáveis antes de qualquer decisão no WME.
 - A varredura depende dos dados que o WME carrega conforme o deslocamento do mapa. A análise é feita no zoom 17 e usa áreas com sobreposição para reduzir a chance de deixar espaços sem analisar.
-- As sugestões são automáticas: confira o contexto e a nomenclatura local antes de salvar.
 
 ## ⚙️ Configuração técnica
 
