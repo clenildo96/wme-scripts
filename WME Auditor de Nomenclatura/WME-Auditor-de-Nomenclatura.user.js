@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auditor de Nomenclatura WME
 // @namespace    AuditorNomenclaturaWME
-// @version      1.0.5
+// @version      1.0.6
 // @description  Audita nomes completos e endereços alternativos de segmentos no padrão de abreviaturas brasileiro.
 // @author       Clenildo
 // @homepageURL  https://github.com/clenildo96/wme-scripts/tree/main/WME%20Auditor%20de%20Nomenclatura
@@ -92,6 +92,7 @@
     let centroOriginal = null;
     let zoomOriginal = null;
     let bboxVarredura = null;
+    let temporizadorAuditoriaAutomatica = null;
 
     const normalizar = texto => String(texto || '')
         .normalize('NFD')
@@ -271,7 +272,10 @@
         criarCamadaSelecao();
         configurarEventos();
 
-        log('Inicializado. Selecione "Iniciar varredura" para analisar a área do viewport inicial no zoom 17.');
+        log('Inicializado. A auditoria automática será executada sempre que novos segmentos forem carregados no mapa.');
+        // Cobre o caso em que o primeiro evento de carregamento ocorreu antes
+        // de o script terminar sua inicialização.
+        agendarAuditoriaAutomatica(900);
     }
 
     function criarCamada() {
@@ -430,11 +434,35 @@ ${falhas} não puderam ser aplicadas. Consulte o console para detalhes.`);
         sdk.Events.on({
             eventName: 'wme-map-data-loaded',
             eventHandler: () => {
-                if (!varrendo || !aguardandoCarregamento) return;
-                concluirEtapaCarregamento();
+                // Durante a varredura manual, o evento apenas avança a etapa atual.
+                if (varrendo) {
+                    if (aguardandoCarregamento) concluirEtapaCarregamento();
+                    return;
+                }
+
+                // Fora da varredura manual, audita automaticamente os segmentos
+                // recém-carregados na área atual do mapa, sem mover ou alterar o zoom.
+                agendarAuditoriaAutomatica(300);
             }
         });
+    }
 
+    function agendarAuditoriaAutomatica(atraso = 300) {
+        if (varrendo) return;
+        clearTimeout(temporizadorAuditoriaAutomatica);
+        temporizadorAuditoriaAutomatica = setTimeout(() => {
+            if (varrendo || !sdk) return;
+            try {
+                const extensaoAtual = sdk.Map.getMapExtent();
+                if (!Array.isArray(extensaoAtual) || extensaoAtual.length !== 4) return;
+                bboxVarredura = extensaoAtual;
+                analisarSegmentosCarregados();
+                const total = totalSegmentosAnalisados.size;
+                el('status').textContent = `Auditoria automática ativa. ${total} segmento(s) analisado(s), ${ocorrencias.size} ocorrência(s) identificada(s).`;
+            } catch (erro) {
+                log('Falha na auditoria automática:', erro);
+            }
+        }, atraso);
     }
 
     function criarInterface() {
@@ -442,7 +470,7 @@ ${falhas} não puderam ser aplicadas. Consulte o console para detalhes.`);
             <div id="anwme" style="padding:12px;font:13px Arial,sans-serif;color:var(--text-primary,#222)">
                 <div style="font-size:17px;font-weight:700;margin-bottom:8px">Auditor de Nomenclatura</div>
                 <div style="color:var(--text-secondary,#666);margin-bottom:12px;line-height:1.4">
-                    Analisa a área visível inicialmente, realizando a varredura no zoom 17. Os destaques não bloqueiam a seleção dos segmentos no WME.
+                    Analisa automaticamente os segmentos conforme são carregados no mapa e marca as ocorrências encontradas. A varredura manual amplia a análise da região desejada no zoom 17. Os destaques não bloqueiam a seleção dos segmentos no WME.
                     O auditor apresenta alertas e sugestões para avaliação do editor. Nenhuma alteração é salva automaticamente.
                 </div>
 
@@ -453,7 +481,7 @@ ${falhas} não puderam ser aplicadas. Consulte o console para detalhes.`);
                 </div>
 
                 <div style="border:1px solid var(--border-color,#ccc);border-radius:6px;padding:10px;margin-bottom:12px">
-                    <div id="anwme-status" style="font-weight:600">Pronto para iniciar.</div>
+                    <div id="anwme-status" style="font-weight:600">Aguardando carregamento dos segmentos para auditoria automática.</div>
                     <div style="height:7px;background:var(--surface-tertiary,#ddd);border-radius:5px;margin:8px 0;overflow:hidden">
                         <div id="anwme-progresso" style="height:100%;width:0%;background:#168a50"></div>
                     </div>
