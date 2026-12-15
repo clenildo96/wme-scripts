@@ -6,8 +6,9 @@ Userscript para o **Waze Map Editor (WME)** que verifica os nomes principais e a
 
 ## 📋 O que ele faz
 
-- Analisa os nomes de rua **principais e alternativos** dos segmentos carregados no WME.
-- Faz uma varredura da área do mapa que estava visível quando a análise foi iniciada, percorrendo a região em etapas no zoom 17.
+- Analisa automaticamente os nomes de rua **principais e alternativos** assim que os segmentos são carregados no WME.
+- Atualiza a auditoria conforme o editor carrega novos segmentos durante a navegação pelo mapa.
+- Também permite iniciar uma varredura manual da área visível, percorrendo a região em etapas no zoom 17.
 - Identifica termos escritos por extenso que possuem abreviatura cadastrada no script.
 - Analisa individualmente cada ocorrência candidata e apresenta a classificação **Alta confiança**, **Revisar** ou **Preservar**, com justificativa contextual.
 - Destaca no mapa os segmentos com ocorrências encontradas.
@@ -25,12 +26,13 @@ Userscript para o **Waze Map Editor (WME)** que verifica os nomes principais e a
 
 ## 🖱️ Como usar
 
-1. Posicione o mapa na região que deseja auditar. A área considerada será a extensão visível no momento em que a varredura for iniciada.
+1. Abra ou atualize o Waze Map Editor e posicione o mapa na região desejada.
 2. Abra a aba **Aa — Auditor de Nomenclatura**.
-3. Clique em **Iniciar varredura**.
-4. Aguarde o processamento das áreas. O painel informa o progresso, a quantidade de segmentos analisados e as ocorrências encontradas.
-5. Clique em uma ocorrência para centralizar o mapa no segmento e destacá-lo.
-6. Confira o nome atual, a sugestão apresentada e a classificação contextual de cada palavra.
+3. O auditor verifica automaticamente os segmentos à medida que eles são carregados e marca as ocorrências encontradas, sem exigir o início manual da análise.
+4. Ao navegar pelo mapa, os novos segmentos carregados também são analisados automaticamente.
+5. Se desejar ampliar a análise de uma região, clique em **Iniciar varredura** para executar a varredura manual no zoom 17.
+6. Clique em uma ocorrência para centralizar o mapa no segmento e destacá-lo.
+7. Confira o nome atual, a sugestão apresentada e a classificação contextual de cada palavra.
    - **Alta confiança**: há indícios de uso como tipo de logradouro ou termo descritivo.
    - **Revisar**: o contexto é ambíguo; confira as regras e a nomenclatura local.
    - **Preservar**: há indícios de nome próprio ou denominação que pode não dever ser abreviada.
@@ -53,7 +55,8 @@ A classificação é produzida por heurísticas locais e explicáveis, não por 
 
 - O script tem finalidade de auditoria: apresenta ocorrências, classificações e sugestões para análise do editor.
 - As sugestões não representam uma determinação automática de que o nome esteja incorreto. Verifique o contexto, a nomenclatura oficial e as regras aplicáveis antes de qualquer decisão no WME.
-- A varredura depende dos dados que o WME carrega conforme o deslocamento do mapa. A análise é feita no zoom 17 e usa áreas com sobreposição para reduzir a chance de deixar espaços sem analisar.
+- A auditoria automática depende dos dados que o WME carrega conforme o deslocamento do mapa; ela não movimenta o mapa nem altera o zoom.
+- A varredura manual é feita no zoom 17 e usa áreas com sobreposição para reduzir a chance de deixar espaços sem analisar.
 
 ## ⚙️ Configuração técnica
 
