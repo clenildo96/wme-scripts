@@ -1,51 +1,39 @@
 # 📡 WME Equipamentos DNIT
 
-Userscript para o Waze Map Editor (WME) que exibe no mapa equipamentos de fiscalização e pontos de contagem disponibilizados pelo DNIT.
+Userscript para o Waze Map Editor (WME) que exibe no mapa equipamentos de fiscalização e pontos de contagem disponibilizados pelo DNIT. Também possui uma camada independente identificada no painel como **Radares PRF — Equipamentos**.
 
-A ferramenta adiciona uma aba própria ao WME, permite escolher quais conjuntos de dados consultar e apresenta um card de detalhes ao clicar em um ponto.
+A ferramenta adiciona uma aba própria ao WME, permite consultar os dados e apresenta um card com informações ao clicar nos pontos do mapa.
 
 ## ✨ Recursos
 
-- **Radares:** equipamentos redutores e controladores eletrônicos de velocidade.
+- **Radares DNIT:** equipamentos redutores e controladores eletrônicos de velocidade.
 - **Contagem de tráfego:** pontos de coleta por cobertura e coleta contínua.
-- **Filtros independentes:** escolha quais categorias deseja carregar.
-- **Camada no mapa:** símbolos e identificação dos pontos por BR e quilômetro.
-- **Card de detalhes:** município, código, registro INMETRO, número de série e situação, quando disponíveis na fonte.
-- **Ficha oficial do equipamento:** abre a página oficial do DNIT com o código do equipamento preenchido automaticamente.
-- **Estudo Técnico:** disponibiliza o acesso ao documento oficial do equipamento por meio do identificador `guidET`, quando fornecido pela API do DNIT.
+- **Radares PRF:** equipamentos carregados por uma fonte externa, em camada separada.
+- **Filtros:** escolha quais categorias do DNIT deseja consultar.
+- **Cards de detalhes:** exibem as informações disponíveis para cada equipamento.
+- **Ficha do DNIT:** acesso à página oficial do equipamento pelo código.
+- **Estudo Técnico:** quando o DNIT fornece o identificador `guidET`, o card apresenta o link para abrir ou baixar o documento.
+- **Documento da camada Radares PRF:** o link exibido no final do card abre o documento informado no registro da base externa. Esse endereço também pode corresponder ao Estudo Técnico do equipamento, conforme o documento cadastrado na fonte.
+- **Contadores:** mostram a quantidade de pontos carregados nas camadas PRF, DNIT e o total geral.
 - **Cache temporário:** reduz consultas repetidas durante cinco minutos.
 
-## 🔗 Consulta oficial do equipamento
+## 🔗 Consulta do equipamento DNIT
 
-O endereço é montado automaticamente a partir do campo `codigo` (ou `codigoEquipamento`) retornado pela API:
+Quando existe um código válido, o card apresenta a opção **Consultar equipamento**, que abre a ficha oficial do DNIT:
 
 ```text
 https://servicos.dnit.gov.br/multas/informacoes/equipamentos-fiscalizacao?codigo=CODIGO_DO_EQUIPAMENTO
 ```
 
-Exemplo:
+## 📄 Estudo Técnico
 
-```text
-https://servicos.dnit.gov.br/multas/informacoes/equipamentos-fiscalizacao?codigo=ALB25040099
-```
-
-O botão **Consultar equipamento** só aparece quando o registro possui um código válido.
-
-## 📄 Acesso ao Estudo Técnico
-
-Quando a API disponibiliza o campo `guidET` nas propriedades do equipamento, o script utiliza esse identificador para montar automaticamente o endereço do documento oficial.
-
-O endereço segue o formato:
+Quando o registro do DNIT possui o campo `guidET`, o card apresenta o link **Estudo Técnico** para acessar o documento oficial:
 
 ```text
 https://servicos.dnit.gov.br/services-sior/portal-multas/pncv/estudo-tecnico-equipamento?nome=GUID_DO_ESTUDO_TECNICO
 ```
 
-O acesso é disponibilizado pelo botão **Estudo Técnico** no card do equipamento.
-
-Se o campo `guidET` não estiver disponível ou não possuir um valor válido, o botão não será exibido.
-
-Os documentos são abertos em uma nova aba, diretamente nos serviços oficiais do DNIT.
+Na camada **Radares PRF — Equipamentos**, o card também pode apresentar, no final, o link **Documento**. Ele abre o endereço cadastrado na fonte externa, que pode ser o Estudo Técnico ou outro documento relacionado ao equipamento.
 
 ## 📥 Instalação
 
@@ -53,53 +41,33 @@ Os documentos são abertos em uma nova aba, diretamente nos serviços oficiais d
 2. Abra o arquivo [`wme-equipamentos-dnit.user.js`](https://github.com/clenildo96/wme-scripts/blob/main/wme-equipamentos-dnit/wme-equipamentos-dnit.user.js) no GitHub e clique em **Raw**.
 3. Confirme a instalação no Tampermonkey.
 4. Abra ou atualize o [Waze Map Editor](https://www.waze.com/editor).
-5. Acesse a aba 📡 DNIT na barra lateral.
+5. Acesse a aba 📡 **DNIT** na barra lateral.
 
 ## 🧭 Como usar
 
 1. Na aba DNIT, marque as categorias que deseja consultar.
 2. Clique em **Buscar Selecionados**.
-3. Aguarde a conclusão da consulta e a plotagem dos pontos.
-4. Clique em um ponto no mapa para abrir o card.
-5. Se houver código, utilize **Consultar equipamento** para abrir a ficha oficial no portal do DNIT.
-6. Se houver `guidET`, utilize **Estudo Técnico** para acessar o documento correspondente.
-7. Use **Limpar Mapa** para remover os pontos carregados.
+3. Faça também a consulta da camada **Radares PRF — Equipamentos**, quando desejar carregar esses registros.
+4. Aguarde a consulta e a exibição dos pontos no mapa.
+5. Clique em um ponto para abrir o card com os detalhes.
+6. Use os links do card para consultar a ficha ou abrir os documentos disponíveis.
+7. Utilize os controles de limpeza para remover os pontos do mapa.
 
-A camada também pode ser exibida ou ocultada pelo controle de camadas do WME.
+As camadas DNIT e Radares PRF são independentes. O painel informa os totais de cada uma e a soma geral. A contagem considera os pontos válidos carregados pelo script.
 
 ## 🔐 Permissões utilizadas
 
-- `GM_xmlhttpRequest`: consulta as APIs do DNIT mesmo quando as políticas de segurança do WME impedem uma requisição comum.
+- `GM_xmlhttpRequest`: consulta os serviços externos.
 - `unsafeWindow`: acessa o SDK disponibilizado pela página do WME.
-- `@connect servicos.dnit.gov.br`: autoriza a comunicação com os serviços do DNIT.
+- `@connect`: autoriza a comunicação com os domínios utilizados pelo script.
 
-O script consulta dados públicos disponibilizados pelos serviços do DNIT. A abertura da ficha e do Estudo Técnico é feita em nova aba no domínio oficial do órgão.
+O funcionamento depende da disponibilidade das fontes de dados e do SDK do WME.
 
 ## 🧩 Compatibilidade
 
 - Waze Map Editor: `https://www.waze.com/*/editor*`
 - Waze Map Editor Beta: `https://beta.waze.com/*/editor*`
-- Gerenciador de userscripts: Tampermonkey (recomendado).
-
-O funcionamento depende da disponibilidade das APIs do DNIT e do SDK do WME. Alterações nesses serviços podem exigir atualização do script.
-
-## 📦 Estrutura
-
-```text
-wme-equipamentos-dnit/
-├── wme-equipamentos-dnit.user.js
-└── README.md
-```
-
-## 🗂️ Versionamento
-
-A versão oficial do projeto é definida no metadado `@version`, no cabeçalho do arquivo `wme-equipamentos-dnit.user.js`, seguindo o formato `MAJOR.MINOR.PATCH`.
-
-A versão apresentada na aba lateral do WME é lida automaticamente do metadado do userscript. Assim, para lançar uma atualização, basta alterar o valor de `@version` no cabeçalho; não é necessário atualizar outro número manualmente.
-
-- `MAJOR`: mudança incompatível ou reformulação relevante.
-- `MINOR`: nova funcionalidade compatível.
-- `PATCH`: correção ou melhoria pontual compatível.
+- Gerenciador de userscripts: Tampermonkey.
 
 ## 👨‍💻 Projeto
 
