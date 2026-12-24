@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Equipamentos DNIT
 // @namespace    https://github.com/clenildo96/wme-scripts
-// @version      1.0.0
+// @version      1.0.1
 // @description  Exibe radares e equipamentos de contagem do DNIT no Waze Map Editor, com consulta ao estudo técnico e à ficha oficial do equipamento.
 // @author       Clenildo
 // @homepageURL  https://github.com/clenildo96/wme-scripts
@@ -31,7 +31,7 @@
     // A versão exibida no WME é obtida diretamente do metadado @version.
     const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version)
         ? GM_info.script.version
-        : '1.0.0';
+        : '1.0.1';
     const LAYER_NAME  = 'dnit-equipamentos-pontos';
     const LAYER_CHECKBOX_NAME = 'DNIT — Equipamentos';
 
@@ -49,6 +49,7 @@
     };
 
     const DNIT_EQUIPAMENTO_URL = 'https://servicos.dnit.gov.br/multas/informacoes/equipamentos-fiscalizacao';
+    const DNIT_ESTUDO_TECNICO_URL = 'https://servicos.dnit.gov.br/services-sior/portal-multas/pncv/estudo-tecnico-equipamento';
     const CACHE_TTL_MS = 5 * 60 * 1000;
 
     /* unsafeWindow = janela real da página (o SDK vive nela, não no sandbox) */
@@ -328,6 +329,11 @@
         const urlEquipamento = codigoValido
             ? `${DNIT_EQUIPAMENTO_URL}?${new URLSearchParams({ codigo }).toString()}`
             : '';
+        const guidET = String(ponto.guidET || '').trim();
+        const guidETValido = guidET && guidET.toLowerCase() !== 'null' && guidET.toLowerCase() !== 'undefined' && guidET !== '-';
+        const urlEstudoTecnico = guidETValido
+            ? `${DNIT_ESTUDO_TECNICO_URL}?${new URLSearchParams({ nome: guidET }).toString()}`
+            : '';
 
         rows.innerHTML = [
             row('Local', `BR-${ponto.br} Km ${ponto.km}`),
@@ -336,7 +342,7 @@
             row('Reg. INMETRO', ponto.inmetro),
             row('Nº de Série', ponto.serie),
             row('Situação', ponto.situacao),
-            ponto.estudo ? linkRow('Estudo Técnico', ponto.estudo, 'Baixar documento', 'estudo') : '',
+            urlEstudoTecnico ? linkRow('Estudo Técnico', urlEstudoTecnico, 'Baixar documento', 'estudo') : '',
             urlEquipamento ? actionRow('Ficha DNIT', urlEquipamento, 'Consultar equipamento') : ''
         ].join('');
 
@@ -526,7 +532,7 @@
                 inmetro:   props.inmetro || props.numeroRegistroInmetro || '',
                 serie:     props.serie || props.numeroSerieEquipamento || '',
                 situacao:  props.situacao || props.situacaoEquipamento || '',
-                estudo:    props.estudoTecnico || null,
+                guidET:    props.guidET || '',
                 latitude:  lat,
                 longitude: lon
             });
