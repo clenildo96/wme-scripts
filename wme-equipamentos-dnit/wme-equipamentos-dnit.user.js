@@ -15,7 +15,7 @@
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=waze.com
 // @grant        GM_info
 // @grant        GM_xmlhttpRequest
-// @grant        unsafeWindow
+// @grant        unsafeWindow 
 // @connect      servicos.dnit.gov.br
 // @run-at       document-start
 // ==/UserScript==
